@@ -1,0 +1,42 @@
+groups:
+  - name: democyber-alerts
+    rules:
+      - alert: ApplicationDown
+        expr: up{job="spring-boot-app"} == 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "L'application democyber ne repond plus"
+
+      - alert: HighCpuUsage
+        expr: process_cpu_usage{job="spring-boot-app"} > 0.8
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU > 80 % : charge anormale (attaque DoS possible)"
+
+      - alert: HighHeapUsage
+        expr: sum(jvm_memory_used_bytes{job="spring-boot-app",area="heap"}) / sum(jvm_memory_max_bytes{job="spring-boot-app",area="heap"}) > 0.85
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memoire heap > 85 %"
+
+      - alert: HighRequestRate
+        expr: sum(rate(http_server_requests_seconds_count{job="spring-boot-app"}[1m])) > 50
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Plus de 50 requetes/s : scan ou deni de service possible"
+
+      - alert: Http5xxErrors
+        expr: sum(rate(http_server_requests_seconds_count{job="spring-boot-app",status=~"5.."}[1m])) > 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Erreurs HTTP 5xx detectees"

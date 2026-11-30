@@ -1,0 +1,11 @@
+target/
+.env
+*.log
+.idea/
+.vscode/
+results.sarif
+monitoring/secrets/*
+!monitoring/secrets/.gitkeep
+zap/
+sbom.cdx.json
+trivy-report.json

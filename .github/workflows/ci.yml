@@ -1,0 +1,205 @@
+name: DevSecOps Security Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Moindre privilege : le pipeline ne peut que lire le depot
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  IMAGE_NAME: democyber
+  DOCKER_IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/democyber:latest
+
+jobs:
+  devsecops:
+    name: Build, scan et publication
+    runs-on: ubuntu-latest
+
+    steps:
+      # ------------------------------------------------------------
+      # 1. Recuperer le code (historique complet : requis par
+      #    Gitleaks et SonarCloud)
+      # ------------------------------------------------------------
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # ------------------------------------------------------------
+      # 2. TP2 - Partie I : detection de secrets (avant compilation)
+      # ------------------------------------------------------------
+      - name: Run Gitleaks scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+
+      - name: Upload Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report
+          path: results.sarif
+          if-no-files-found: ignore
+
+      # ------------------------------------------------------------
+      # 3. Compilation Maven + tests unitaires
+      # ------------------------------------------------------------
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build and test with Maven
+        run: mvn -B verify
+
+      # ------------------------------------------------------------
+      # 3 bis. PARTIE AVANCEE A : dependances (SCA) + SBOM
+      # ------------------------------------------------------------
+      # SBOM = liste de tous les composants du projet (format CycloneDX)
+      - name: Generate SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@0.20.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: cyclonedx
+          output: sbom.cdx.json
+
+      - name: Upload SBOM
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          if-no-files-found: ignore
+
+      # Scan des bibliotheques Maven (pom.xml) : echoue si CRITICAL/HIGH corrigeable
+      - name: Scan dependencies with Trivy (SCA)
+        uses: aquasecurity/trivy-action@0.20.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      # ------------------------------------------------------------
+      # 4. TP3 : analyse statique du code avec SonarCloud (SAST)
+      # ------------------------------------------------------------
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarcloud-github-action@master
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          projectBaseDir: .
+          args: >
+            -Dsonar.organization=${{ secrets.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ secrets.SONAR_PROJECT_KEY }}
+            -Dsonar.java.binaries=target/classes
+
+      # ------------------------------------------------------------
+      # 5. TP2 - Partie II : image Docker + test + scan Trivy
+      # ------------------------------------------------------------
+      - name: Build Docker image
+        run: docker build -t "$DOCKER_IMAGE_NAME" -t "$IMAGE_NAME:scan" .
+
+      - name: Test Docker image locally
+        run: |
+          docker run -d --name democyber-test -p 8080:8080 "$DOCKER_IMAGE_NAME"
+          sleep 15
+          curl -f http://localhost:8080
+          curl -f http://localhost:8080/actuator/health
+          curl -f http://localhost:8080/actuator/prometheus > /dev/null
+          docker stop democyber-test
+          docker rm democyber-test
+
+      # ------------------------------------------------------------
+      # PARTIE AVANCEE B : DAST avec OWASP ZAP
+      # On lance l'application puis on l'attaque (scan passif) comme
+      # le ferait un attaquant. Le rapport HTML est garde en artifact.
+      # Codes ZAP : 0 = OK, 1 = FAIL, 2 = WARN, 3 = erreur
+      # ------------------------------------------------------------
+      - name: DAST - start application
+        run: |
+          docker run -d --name democyber-dast -p 8080:8080 "$DOCKER_IMAGE_NAME"
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8080/actuator/health && break
+            sleep 2
+          done
+
+      - name: DAST - OWASP ZAP baseline scan
+        run: |
+          mkdir -p zap && chmod 777 zap
+          set +e
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://localhost:8080 -r zap-report.html
+          code=$?
+          echo "ZAP exit code: $code"
+          # 0 = aucun probleme, 2 = avertissements (acceptes) ; 1 ou 3 = echec
+          if [ "$code" -eq 0 ] || [ "$code" -eq 2 ]; then exit 0; else exit 1; fi
+
+      - name: Upload ZAP report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-report
+          path: zap/zap-report.html
+          if-no-files-found: ignore
+
+      - name: DAST - stop application
+        if: always()
+        run: docker rm -f democyber-dast || true
+
+      # Rapport complet (ne bloque pas) -> conserve comme artifact
+      - name: Trivy report (JSON)
+        uses: aquasecurity/trivy-action@0.20.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:scan
+          format: json
+          output: trivy-report.json
+          exit-code: "0"
+          severity: CRITICAL,HIGH,MEDIUM
+
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-report
+          path: trivy-report.json
+          if-no-files-found: ignore
+
+      # Porte de securite : echoue si CRITICAL ou HIGH (corrigeables)
+      - name: Scan Docker image with Trivy (gate)
+        uses: aquasecurity/trivy-action@0.20.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:scan
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      # ------------------------------------------------------------
+      # 6. TP2 - Partie III : publication sur Docker Hub
+      #    (seulement si tous les scans precedents ont reussi,
+      #     et seulement sur la branche main)
+      # ------------------------------------------------------------
+      - name: Login to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push Docker image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker push "$DOCKER_IMAGE_NAME"

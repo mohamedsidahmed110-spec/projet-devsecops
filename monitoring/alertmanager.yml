@@ -1,0 +1,12 @@
+# Alertmanager : regroupe les alertes de Prometheus et les envoie.
+# Version de base : les alertes sont visibles sur http://localhost:9093
+# Pour recevoir un message Telegram : voir alertmanager-telegram.yml.example
+route:
+  receiver: default
+  group_by: ['alertname']
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+
+receivers:
+  - name: default
