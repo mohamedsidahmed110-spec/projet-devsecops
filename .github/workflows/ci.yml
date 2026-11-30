@@ -65,7 +65,7 @@ jobs:
       # ------------------------------------------------------------
       # SBOM = liste de tous les composants du projet (format CycloneDX)
       - name: Generate SBOM (CycloneDX)
-        uses: aquasecurity/trivy-action@0.20.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -82,7 +82,7 @@ jobs:
 
       # Scan des bibliotheques Maven (pom.xml) : echoue si CRITICAL/HIGH corrigeable
       - name: Scan dependencies with Trivy (SCA)
-        uses: aquasecurity/trivy-action@0.20.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -162,7 +162,7 @@ jobs:
 
       # Rapport complet (ne bloque pas) -> conserve comme artifact
       - name: Trivy report (JSON)
-        uses: aquasecurity/trivy-action@0.20.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAME }}:scan
           format: json
@@ -180,7 +180,7 @@ jobs:
 
       # Porte de securite : echoue si CRITICAL ou HIGH (corrigeables)
       - name: Scan Docker image with Trivy (gate)
-        uses: aquasecurity/trivy-action@0.20.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAME }}:scan
           format: table
