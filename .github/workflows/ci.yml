@@ -138,7 +138,7 @@ jobs:
 
       - name: DAST - OWASP ZAP baseline scan
         run: |
-          mkdir -p zap && chmod 777 zap
+          mkdir -p zap && sudo chown 1000:1000 zap
           set +e
           docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable \
