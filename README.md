@@ -39,3 +39,5 @@ docker compose up -d --build
 - Grafana : http://localhost:3001 (dashboard à importer : ID 11378)
 
 Le guide complet étape par étape est dans le document « Projet DevSecOps ».
+
+Demo pipeline DevSecOps
